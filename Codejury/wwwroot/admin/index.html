@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="CodeJury Admin Panel - Gestión y aprobación de proyectos">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>CodeJury | Panel de Administración</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css?v=20260310b">
+</head>
+<body>
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+            <div class="logo">
+                <span class="logo-icon">⚖</span>
+                <span class="logo-text">CodeJury</span>
+            </div>
+            <span class="logo-badge">Admin</span>
+        </div>
+
+        <nav class="sidebar-nav">
+            <a href="#" class="nav-item active" data-filter="all">
+                <span class="nav-icon">📊</span>
+                <span>Todos los Proyectos</span>
+                <span class="nav-count" id="count-all">0</span>
+            </a>
+            <a href="#" class="nav-item" data-filter="Pendiente">
+                <span class="nav-icon">⏳</span>
+                <span>Pendientes</span>
+                <span class="nav-count pending" id="count-pending">0</span>
+            </a>
+            <a href="#" class="nav-item" data-filter="Activo">
+                <span class="nav-icon">✅</span>
+                <span>Aprobados</span>
+                <span class="nav-count approved" id="count-approved">0</span>
+            </a>
+            <a href="#" class="nav-item" data-filter="Rechazado">
+                <span class="nav-icon">❌</span>
+                <span>Rechazados</span>
+                <span class="nav-count rejected" id="count-rejected">0</span>
+            </a>
+        </nav>
+
+        <div class="sidebar-footer">
+            <div class="server-status">
+                <span class="status-dot" id="status-dot"></span>
+                <span id="status-text">Conectando...</span>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+        <!-- Top Bar -->
+        <header class="top-bar">
+            <button class="menu-toggle" id="menu-toggle">☰</button>
+            <div class="search-container">
+                <span class="search-icon">🔍</span>
+                <input type="text" class="search-input" id="search-input" placeholder="Buscar proyectos por nombre o descripción...">
+            </div>
+            <div class="refresh-area">
+                <span class="last-refresh-label">Actualizado: <span id="last-refresh-time">--:--:--</span></span>
+                <button class="refresh-btn" id="refresh-btn" title="Actualizar proyectos">
+                    <span class="refresh-icon">🔄</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Stats Cards -->
+        <section class="stats-grid" id="stats-grid">
+            <div class="stat-card">
+                <div class="stat-icon total-icon">📁</div>
+                <div class="stat-info">
+                    <span class="stat-value" id="stat-total">0</span>
+                    <span class="stat-label">Total Proyectos</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon pending-icon">⏳</div>
+                <div class="stat-info">
+                    <span class="stat-value" id="stat-pending">0</span>
+                    <span class="stat-label">Pendientes</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon approved-icon">✅</div>
+                <div class="stat-info">
+                    <span class="stat-value" id="stat-approved">0</span>
+                    <span class="stat-label">Aprobados</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon rejected-icon">❌</div>
+                <div class="stat-info">
+                    <span class="stat-value" id="stat-rejected">0</span>
+                    <span class="stat-label">Rechazados</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Projects List -->
+        <section class="projects-section">
+            <div class="section-header">
+                <h2 class="section-title" id="section-title">Todos los Proyectos</h2>
+            </div>
+
+            <div class="projects-grid" id="projects-grid">
+                <!-- Dynamically populated -->
+            </div>
+
+            <div class="empty-state" id="empty-state" style="display: none">
+                <span class="empty-icon">📭</span>
+                <h3>No se encontraron proyectos</h3>
+                <p>Intenta con otro filtro o término de búsqueda</p>
+            </div>
+
+            <div class="loading-state" id="loading-state">
+                <div class="spinner"></div>
+                <p>Cargando proyectos...</p>
+            </div>
+        </section>
+    </main>
+
+    <!-- File Viewer Modal -->
+    <div class="modal-overlay" id="file-viewer-modal">
+        <div class="modal-content file-viewer">
+            <div class="modal-header">
+                <h3 id="viewer-title">Visor de Archivo</h3>
+                <button class="modal-close" id="close-viewer">✕</button>
+            </div>
+            <div class="viewer-body" id="viewer-body">
+                <!-- Dynamic content -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Reject Modal -->
+    <div class="modal-overlay" id="reject-modal">
+        <div class="modal-content reject-form">
+            <div class="modal-header">
+                <h3>Rechazar Proyecto</h3>
+                <button class="modal-close" id="close-reject">✕</button>
+            </div>
+            <div class="modal-body">
+                <p class="reject-project-name" id="reject-project-name"></p>
+                <label class="form-label">Motivo del rechazo</label>
+                <textarea class="form-textarea" id="reject-reason" placeholder="Describe el motivo por el cual se rechaza este proyecto..." rows="4"></textarea>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="cancel-reject">Cancelar</button>
+                <button class="btn btn-danger" id="confirm-reject">Confirmar Rechazo</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Delete Modal -->
+    <div class="modal-overlay" id="delete-modal">
+        <div class="modal-content delete-confirm">
+            <div class="modal-header">
+                <h3>⚠️ Eliminar Proyecto</h3>
+                <button class="modal-close" id="close-delete">✕</button>
+            </div>
+            <div class="modal-body">
+                <p class="delete-warning">Esta acción es <strong>irreversible</strong>. Se eliminarán todos los archivos asociados.</p>
+                <p class="delete-project-name" id="delete-project-name"></p>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="cancel-delete">Cancelar</button>
+                <button class="btn btn-danger" id="confirm-delete">Eliminar Permanentemente</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div class="toast-container" id="toast-container"></div>
+
+    <script src="app.js?v=20260310b"></script>
+</body>
+</html>

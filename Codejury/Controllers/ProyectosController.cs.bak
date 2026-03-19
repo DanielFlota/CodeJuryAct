@@ -1,0 +1,324 @@
+using Microsoft.AspNetCore.Mvc;
+using MongoDB.Driver;
+using MongoDB.Bson;
+using CodeJury;
+using System.Text;
+using Microsoft.AspNetCore.Http;
+using MongoDB.Driver.GridFS;
+using CodeJury.DTOs;
+using System.IO;
+
+namespace CodeJury.Controllers
+{
+    [ApiController]
+    [Route("api/[controller]")]
+    public class ProyectosController : ControllerBase
+    {
+        private readonly IMongoCollection<Proyecto> _colProyectos;
+        private readonly IMongoCollection<Evaluado> _colEvaluados;
+        private readonly MongoDB.Driver.GridFS.GridFSBucket _gridFS;
+
+        public ProyectosController(IMongoDatabase database)
+        {
+            _colProyectos = database.GetCollection<Proyecto>("Proyectos");
+            _colEvaluados = database.GetCollection<Evaluado>("Evaluados");
+            _gridFS = new MongoDB.Driver.GridFS.GridFSBucket(database);
+        }
+
+        [HttpGet]
+        public async Task<ActionResult<List<ProyectoResponse>>> GetAll(
+            [FromQuery] string? autorId,
+            [FromQuery] string? estadoAprobacion)
+        {
+            try
+            {
+                var filterBuilder = Builders<Proyecto>.Filter;
+                var filters = new List<FilterDefinition<Proyecto>>();
+
+                if (!string.IsNullOrEmpty(autorId))
+                {
+                    filters.Add(filterBuilder.Eq(p => p.AutorId, autorId));
+                }
+
+                if (!string.IsNullOrEmpty(estadoAprobacion))
+                {
+                    if (estadoAprobacion.Equals("Activo", StringComparison.OrdinalIgnoreCase))
+                    {
+                        filters.Add(filterBuilder.Or(
+                            filterBuilder.Eq(p => p.EstadoAprobacion, "Activo"),
+                            filterBuilder.Eq(p => p.EstadoAprobacion, null),
+                            filterBuilder.Exists(p => p.EstadoAprobacion, false)
+                        ));
+                    }
+                    else
+                    {
+                        filters.Add(filterBuilder.Eq(p => p.EstadoAprobacion, estadoAprobacion));
+                    }
+                }
+
+                var filter = filters.Count > 0
+                    ? filterBuilder.And(filters)
+                    : filterBuilder.Empty;
+
+                var proyectos = await _colProyectos.Find(filter).ToListAsync();
+                var response = proyectos.Select(p => MapToResponse(p)).ToList();
+                return Ok(response);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { error = ex.Message, stackTrace = ex.StackTrace, innerError = ex.InnerException?.Message });
+            }
+        }
+
+        [HttpGet("{id}")]
+        public async Task<ActionResult<ProyectoResponse>> GetById(string id)
+        {
+            var proyecto = await _colProyectos.Find(p => p.Id == id).FirstOrDefaultAsync();
+            if (proyecto == null) return NotFound();
+            return Ok(MapToResponse(proyecto));
+        }
+
+        [HttpPost]
+        public async Task<ActionResult<Proyecto>> Create([FromForm] CreateProyectoRequest request)
+        {
+            // Verify Author exists
+            var autor = await _colEvaluados.Find(e => e.Id == request.AutorId).FirstOrDefaultAsync();
+            if (autor == null) return BadRequest("Autor (Evaluado) no encontrado.");
+
+            // Video Upload
+            ObjectId videoId = ObjectId.Empty;
+            if (request.VideoFile != null && request.VideoFile.Length > 0)
+            {
+                using (var stream = request.VideoFile.OpenReadStream())
+                {
+                    videoId = await _gridFS.UploadFromStreamAsync(request.VideoFile.FileName, stream);
+                }
+            }
+
+            // Doc Upload
+            ObjectId docId = ObjectId.Empty;
+            if (request.InformeFile != null && request.InformeFile.Length > 0)
+            {
+                using (var stream = request.InformeFile.OpenReadStream())
+                {
+                    docId = await _gridFS.UploadFromStreamAsync(request.InformeFile.FileName, stream);
+                }
+            }
+
+            // Logo Upload
+            ObjectId logoId = ObjectId.Empty;
+            if (request.LogoFile != null && request.LogoFile.Length > 0)
+            {
+                using (var stream = request.LogoFile.OpenReadStream())
+                {
+                    logoId = await _gridFS.UploadFromStreamAsync(request.LogoFile.FileName, stream);
+                }
+            }
+
+            // Video Preview Upload
+            ObjectId videoPreviewId = ObjectId.Empty;
+            if (request.VideoPreviewFile != null && request.VideoPreviewFile.Length > 0)
+            {
+                using (var stream = request.VideoPreviewFile.OpenReadStream())
+                {
+                    videoPreviewId = await _gridFS.UploadFromStreamAsync(request.VideoPreviewFile.FileName, stream);
+                }
+            }
+
+            var proyecto = new Proyecto
+            {
+                Nombre = request.Nombre,
+                Descripcion = request.Descripcion,
+                Estado = request.Estado,
+                AutorId = request.AutorId,
+                Categoria = request.Categoria,
+                Equipo = !string.IsNullOrWhiteSpace(request.Equipo) 
+                            ? request.Equipo.Split(',').Select(e => e.Trim()).ToList() 
+                            : new List<string>(),
+                RepositorioUrl = request.RepositorioUrl,
+                EstadoAprobacion = "Pendiente", // New projects require approval
+                EvidenciasVideoIds = videoId != ObjectId.Empty ? new List<string> { videoId.ToString() } : new List<string>(),
+                EvidenciasVideoPreviewIds = videoPreviewId != ObjectId.Empty ? new List<string> { videoPreviewId.ToString() } : new List<string>(),
+                EvidenciasInformeIds = docId != ObjectId.Empty ? new List<string> { docId.ToString() } : new List<string>(),
+                EvidenciasLogoIds = logoId != ObjectId.Empty ? new List<string> { logoId.ToString() } : new List<string>(),
+                VideoUrlOriginal = request.VideoUrl,
+                VideoPreviewUrlOriginal = request.VideoPreviewUrl
+            };
+
+            await _colProyectos.InsertOneAsync(proyecto);
+            return CreatedAtAction(nameof(GetById), new { id = proyecto.Id }, MapToResponse(proyecto));
+        }
+
+        // --- APPROVAL ENDPOINTS ---
+
+        [HttpPatch("{id}/aprobar")]
+        public async Task<IActionResult> Aprobar(string id)
+        {
+            if (!ObjectId.TryParse(id, out _))
+                return BadRequest("ID inválido.");
+
+            var proyecto = await _colProyectos.Find(p => p.Id == id).FirstOrDefaultAsync();
+            if (proyecto == null) return NotFound("Proyecto no encontrado.");
+
+            var update = Builders<Proyecto>.Update
+                .Set(p => p.EstadoAprobacion, "Activo")
+                .Set(p => p.MotivoRechazo, null);
+
+            await _colProyectos.UpdateOneAsync(p => p.Id == id, update);
+            return Ok(new { message = "Proyecto aprobado exitosamente.", estadoAprobacion = "Activo" });
+        }
+
+        [HttpPatch("{id}/rechazar")]
+        public async Task<IActionResult> Rechazar(string id, [FromBody] RechazarRequest request)
+        {
+            if (!ObjectId.TryParse(id, out _))
+                return BadRequest("ID inválido.");
+
+            var proyecto = await _colProyectos.Find(p => p.Id == id).FirstOrDefaultAsync();
+            if (proyecto == null) return NotFound("Proyecto no encontrado.");
+
+            var update = Builders<Proyecto>.Update
+                .Set(p => p.EstadoAprobacion, "Rechazado")
+                .Set(p => p.MotivoRechazo, request?.Motivo ?? "Sin motivo especificado");
+
+            await _colProyectos.UpdateOneAsync(p => p.Id == id, update);
+            return Ok(new { message = "Proyecto rechazado.", estadoAprobacion = "Rechazado" });
+        }
+
+        [HttpDelete("{id}")]
+        public async Task<IActionResult> Delete(string id)
+        {
+            if (!ObjectId.TryParse(id, out _))
+                return BadRequest("ID inválido.");
+
+            var proyecto = await _colProyectos.Find(p => p.Id == id).FirstOrDefaultAsync();
+            if (proyecto == null) return NotFound("Proyecto no encontrado.");
+
+            // Delete associated files from GridFS
+            foreach (var videoId in proyecto.EvidenciasVideoIds ?? new List<string>())
+            {
+                if (ObjectId.TryParse(videoId, out var objId))
+                {
+                    try { await _gridFS.DeleteAsync(objId); } catch { /* File may not exist */ }
+                }
+            }
+            foreach (var videoPreviewId in proyecto.EvidenciasVideoPreviewIds ?? new List<string>())
+            {
+                if (ObjectId.TryParse(videoPreviewId, out var objId))
+                {
+                    try { await _gridFS.DeleteAsync(objId); } catch { /* File may not exist */ }
+                }
+            }
+            foreach (var docId in proyecto.EvidenciasInformeIds ?? new List<string>())
+            {
+                if (ObjectId.TryParse(docId, out var objId))
+                {
+                    try { await _gridFS.DeleteAsync(objId); } catch { /* File may not exist */ }
+                }
+            }
+            foreach (var logoId in proyecto.EvidenciasLogoIds ?? new List<string>())
+            {
+                if (ObjectId.TryParse(logoId, out var objId))
+                {
+                    try { await _gridFS.DeleteAsync(objId); } catch { /* File may not exist */ }
+                }
+            }
+
+            await _colProyectos.DeleteOneAsync(p => p.Id == id);
+            return Ok(new { message = "Proyecto eliminado exitosamente." });
+        }
+        
+        [HttpGet("download/{id}")]
+        public async Task<IActionResult> DownloadFile(string id)
+        {
+            if (!ObjectId.TryParse(id, out var objectId))
+            {
+                return BadRequest("ID inválido.");
+            }
+
+            try
+            {
+                var stream = await _gridFS.OpenDownloadStreamAsync(objectId);
+                if (stream == null) return NotFound("Archivo no encontrado.");
+
+                var filename = stream.FileInfo.Filename;
+                var ext = Path.GetExtension(filename).ToLowerInvariant();
+                
+                string contentType = "application/octet-stream";
+                if (ext == ".pdf") contentType = "application/pdf";
+                else if (ext == ".mp4") contentType = "video/mp4";
+                else if (ext == ".webm") contentType = "video/webm";
+                else if (ext == ".mov") contentType = "video/quicktime";
+                else if (ext == ".doc") contentType = "application/msword";
+                else if (ext == ".docx") contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+                else if (ext == ".png") contentType = "image/png";
+                else if (ext == ".jpg" || ext == ".jpeg") contentType = "image/jpeg";
+
+                // Return inline so the browser displays the file instead of downloading. 
+                // CRITICAL: enableRangeProcessing = true allows MP4 video scrubbing/streaming!
+                Response.Headers["Content-Disposition"] = $"inline; filename=\"{filename}\"";
+                return File(stream, contentType, enableRangeProcessing: true);
+            }
+            catch (GridFSFileNotFoundException)
+            {
+                return NotFound("Archivo no encontrado.");
+            }
+        }
+
+        // Helper method inside Controller
+        private ProyectoResponse MapToResponse(Proyecto proyecto)
+        {
+            var response = new ProyectoResponse
+            {
+                Id = proyecto.Id,
+                Nombre = proyecto.Nombre,
+                Descripcion = proyecto.Descripcion,
+                Categoria = proyecto.Categoria,
+                Equipo = proyecto.Equipo,
+                AutorId = proyecto.AutorId,
+                VersionActual = proyecto.VersionActual,
+                Estado = proyecto.Estado,
+                EstadoAprobacion = proyecto.EstadoAprobacion ?? "Activo", // Legacy projects without field = "Activo"
+                MotivoRechazo = proyecto.MotivoRechazo,
+                EvidenciasVideoIds = proyecto.EvidenciasVideoIds ?? new List<string>(),
+                EvidenciasInformeIds = proyecto.EvidenciasInformeIds ?? new List<string>(),
+                RepositorioUrl = proyecto.RepositorioUrl,
+                PromedioCalidadCodigo = proyecto.PromedioCalidadCodigo,
+                PromedioFuncionalidad = proyecto.PromedioFuncionalidad,
+                PromedioUxUi = proyecto.PromedioUxUi,
+                TotalEvaluaciones = proyecto.TotalEvaluaciones,
+                FechaCreacion = proyecto.FechaCreacion,
+                VideoUrl = !string.IsNullOrEmpty(proyecto.VideoUrlOriginal) ? proyecto.VideoUrlOriginal : null,
+                VideoPreviewUrl = !string.IsNullOrEmpty(proyecto.VideoPreviewUrlOriginal) ? proyecto.VideoPreviewUrlOriginal : null
+            };
+
+            if (proyecto.EvidenciasVideoIds != null && proyecto.EvidenciasVideoIds.Count > 0)
+            {
+                response.VideoUrl = $"{Request.Scheme}://{Request.Host}/api/Proyectos/download/{proyecto.EvidenciasVideoIds[0]}";
+            }
+
+            if (proyecto.EvidenciasVideoPreviewIds != null && proyecto.EvidenciasVideoPreviewIds.Count > 0)
+            {
+                response.VideoPreviewUrl = $"{Request.Scheme}://{Request.Host}/api/Proyectos/download/{proyecto.EvidenciasVideoPreviewIds[0]}";
+            }
+
+            if (proyecto.EvidenciasInformeIds != null && proyecto.EvidenciasInformeIds.Count > 0)
+            {
+                response.InformeUrl = $"{Request.Scheme}://{Request.Host}/api/Proyectos/download/{proyecto.EvidenciasInformeIds[0]}";
+            }
+
+            if (proyecto.EvidenciasLogoIds != null && proyecto.EvidenciasLogoIds.Count > 0)
+            {
+                response.LogoUrl = $"{Request.Scheme}://{Request.Host}/api/Proyectos/download/{proyecto.EvidenciasLogoIds[0]}";
+            }
+
+            return response;
+        }
+    }
+
+    public class RechazarRequest
+    {
+        public string? Motivo { get; set; }
+    }
+}
+

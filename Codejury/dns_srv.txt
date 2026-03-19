@@ -1,0 +1,11 @@
+﻿
+Name                   
+----                   
+_mongodb._tcp.codejury.
+cymed2n.mongodb.net    
+_mongodb._tcp.codejury.
+cymed2n.mongodb.net    
+_mongodb._tcp.codejury.
+cymed2n.mongodb.net    
+
+

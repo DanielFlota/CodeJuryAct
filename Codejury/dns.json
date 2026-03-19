@@ -1,0 +1,27 @@
+{
+  "srv": [
+    {
+      "name": "ac-lhaafyh-shard-00-01.cymed2n.mongodb.net",
+      "port": 27017,
+      "priority": 0,
+      "weight": 0
+    },
+    {
+      "name": "ac-lhaafyh-shard-00-00.cymed2n.mongodb.net",
+      "port": 27017,
+      "priority": 0,
+      "weight": 0
+    },
+    {
+      "name": "ac-lhaafyh-shard-00-02.cymed2n.mongodb.net",
+      "port": 27017,
+      "priority": 0,
+      "weight": 0
+    }
+  ],
+  "txt": [
+    [
+      "authSource=admin&replicaSet=atlas-xvdb7n-shard-0"
+    ]
+  ]
+}
